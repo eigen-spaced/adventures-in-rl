@@ -19,9 +19,9 @@ def discretize(obs):
     car_vel_bins = np.linspace(-0.07, 0.07, 10)
 
     # Non-uniform binning
-    left_bins = np.linspace(-1.2, -0.7, 7)   # coarse on far left
-    middle_bins = np.linspace(-0.7, -0.3, 15) # dense in the valley/reset zone
-    right_bins = np.linspace(-0.3, 0.6, 7)   # coarse on the right
+    left_bins = np.linspace(-1.2, -0.7, 7)  # coarse on far left
+    middle_bins = np.linspace(-0.7, -0.3, 15)  # dense in the valley/reset zone
+    right_bins = np.linspace(-0.3, 0.6, 7)  # coarse on the right
     car_pos_bins = np.concatenate([left_bins, middle_bins[1:], right_bins[1:]])
 
     car_pos, car_vel = obs
@@ -42,7 +42,6 @@ def choose_action(env, state, epsilon, q_table):
         return np.argmax(q_table[state])
 
 
-
 def sarsa_update(
     q_table,
     state,
@@ -60,12 +59,12 @@ def sarsa_update(
     q_table.setdefault(next_state, [0, 0, 0])
 
     bonus = 0.0
-    # --- bonus based rewarding ---
+    # bonus based rewarding
     if activate_bonus:
         visit_counts[state] += 1
         bonus = beta0 / np.sqrt(visit_counts[state])
 
-    # --- SARSA target with time-limit masking ---
+    # SARSA target with time-limit masking
     target = (reward + bonus) + (
         0 if terminated else GAMMA * q_table[next_state][next_action]
     )
@@ -98,7 +97,6 @@ def main():
             action = choose_action(env, state, epsilon, q_table)
             next_obs, reward, terminated, truncated, _ = env.step(action)
 
-
             next_state = discretize(next_obs)
             next_action = choose_action(env, next_state, epsilon, q_table)
 
@@ -107,8 +105,15 @@ def main():
             activate_bonus = True if episode < 600 else False
 
             sarsa_update(
-                q_table, state, action, next_state, next_action, terminated,
-                reward, visit_counts, activate_bonus
+                q_table,
+                state,
+                action,
+                next_state,
+                next_action,
+                terminated,
+                reward,
+                visit_counts,
+                activate_bonus,
             )
 
             # FFFFFFFFFF....
