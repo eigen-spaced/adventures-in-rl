@@ -1,5 +1,5 @@
 {
-  "venvPath": "/Users/sunny/Documents/projects/gym-testing",
+  "venvPath": "/Users/sunny/Documents/projects/RL/gym-testing",
   "venv": ".venv",
   "pythonVersion": "3.13",
   "include": [
@@ -15,13 +15,8 @@
     ".venv/include",
     ".venv/share"
   ],
-  "extraPaths": [
-    ".",
-    "app"
-  ],
+  "extraPaths": [".", "app"],
   "typeCheckingMode": "basic",
-  "useLibraryCodeForTypes": true,
-  "autoSearchPaths": true,
   "stubPath": ".venv/lib/python3.13/site-packages",
   "reportMissingImports": "warning",
   "reportMissingTypeStubs": "none",
