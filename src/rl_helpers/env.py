@@ -31,7 +31,7 @@ def make_env(
         env.action_space.seed(seed)
         env.observation_space.seed(seed)
 
-    env = gym.wrappers.RecordEpisodeStatistics(env, deque_size=stats_window)
+    env = gym.wrappers.RecordEpisodeStatistics(env, buffer_length=stats_window)
 
     if capture_video:
         env = gym.wrappers.RecordVideo(env, video_folder=video_folder)
