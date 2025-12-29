@@ -1,13 +1,17 @@
-from collections import defaultdict
-import gymnasium as gym
+from collections import defaultdict, deque
 import numpy as np
 
-EPSILON_MIN = 0.01
+from src.rl_helpers import (
+    ExperimentLogger,
+    plot_learning_curves,
+    make_env,
+)
+
+EPSILON_MIN = 0.00
 EPSILON_DECAY = 0.997
 GAMMA = 0.95
-ALPHA = 0.15
 
-NUM_EPISODE = 15000
+NUM_EPISODE = 10000
 
 
 def discretize(obs):
@@ -15,14 +19,8 @@ def discretize(obs):
     # position of car along x-axis: -1.2, 0.6
     # velocity of car: -0.07, 0.07
     # 3 action, 0 (coast), 1 (push left), 2 (push right)
-    # car_pos_bins = np.linspace(-1.2, 0.6, 40)
-    car_vel_bins = np.linspace(-0.07, 0.07, 10)
-
-    # Non-uniform binning
-    left_bins = np.linspace(-1.2, -0.7, 7)  # coarse on far left
-    middle_bins = np.linspace(-0.7, -0.3, 15)  # dense in the valley/reset zone
-    right_bins = np.linspace(-0.3, 0.6, 7)  # coarse on the right
-    car_pos_bins = np.concatenate([left_bins, middle_bins[1:], right_bins[1:]])
+    car_pos_bins = np.linspace(-1.2, 0.6, 30)
+    car_vel_bins = np.linspace(-0.07, 0.07, 30)
 
     car_pos, car_vel = obs
 
@@ -42,6 +40,20 @@ def choose_action(env, state, epsilon, q_table):
         return np.argmax(q_table[state])
 
 
+def get_q_metrics(q_table):
+    if not q_table:
+        return 0.0, 0.0
+
+    # Extract all Q-values from the dictionary
+    # q_table.values() returns lists like [q1, q2, q3]
+    all_values = np.array(list(q_table.values()))
+
+    max_q = np.max(all_values)  # The single best value in the whole table
+    mean_q = np.mean(all_values)  # The average "worth" of all discovered states
+
+    return max_q, mean_q
+
+
 def sarsa_update(
     q_table,
     state,
@@ -51,40 +63,43 @@ def sarsa_update(
     terminated,
     reward,
     visit_counts,
-    activate_bonus=False,
+    alpha,
+    beta,
 ):
-    beta0 = 1.0
-
-    q_table.setdefault(state, [0, 0, 0])
-    q_table.setdefault(next_state, [0, 0, 0])
-
-    bonus = 0.0
     # bonus based rewarding
-    if activate_bonus:
-        visit_counts[state] += 1
-        bonus = beta0 / np.sqrt(visit_counts[state])
+    visit_counts[state] += 1
+    bonus = beta / np.sqrt(visit_counts[state])
 
     # SARSA target with time-limit masking
     target = (reward + bonus) + (
         0 if terminated else GAMMA * q_table[next_state][next_action]
     )
 
-    q_table[state][action] += ALPHA * (target - q_table[state][action])
+    td_error = target - q_table[state][action]
+    q_table[state][action] += alpha * td_error
 
-    # print(f"pos: {state[0]}| vel: {state[1]} | Visits: {visit_counts[state]} | bonus: {bonus}")
+    return td_error
 
 
 def main():
-    env = gym.make("MountainCar-v0", render_mode="human")
+    env = make_env("MountainCar-v0", seed=42)
 
     env.reset()
 
     epsilon = 1.0
-    q_table = {}
-    visit_counts = defaultdict(int)
-    episode_rewards = []
+    beta = 1.0
+    INITIAL_ALPHA = 0.2
+    alpha = INITIAL_ALPHA
 
-    for episode in range(NUM_EPISODE):
+    q_table = defaultdict(lambda: [0.1, 0.1, 0.1])
+    # q_table = {}
+    visit_counts = defaultdict(int)
+    returns = deque(maxlen=10)
+    td_error_rate = deque(maxlen=10)
+
+    logger = ExperimentLogger(run_name="MountainCar_SARSA")
+
+    for ep in range(NUM_EPISODE + 1):
         done = False
         # Override default 200 steps for first 2 eps
         obs, _ = env.reset()
@@ -92,9 +107,11 @@ def main():
 
         total_reward = 0
         steps = 0
+        running_td_sum = 0
+
+        action = choose_action(env, state, epsilon, q_table)
 
         while not done:
-            action = choose_action(env, state, epsilon, q_table)
             next_obs, reward, terminated, truncated, _ = env.step(action)
 
             next_state = discretize(next_obs)
@@ -102,9 +119,7 @@ def main():
 
             done = terminated or truncated
 
-            activate_bonus = True if episode < 600 else False
-
-            sarsa_update(
+            td_error = sarsa_update(
                 q_table,
                 state,
                 action,
@@ -113,25 +128,45 @@ def main():
                 terminated,
                 reward,
                 visit_counts,
-                activate_bonus,
+                alpha,
+                beta,
             )
 
-            # FFFFFFFFFF....
             state = next_state
+            action = next_action
+
             total_reward += float(reward)
+            running_td_sum += td_error
+
             steps += 1
 
-        episode_rewards.append(total_reward)
-        epsilon = max(EPSILON_MIN, epsilon * EPSILON_DECAY)
+        returns.append(total_reward)
+        td_error_rate.append(running_td_sum / steps)
 
-        # A simple statement to show progress for episodes of 20k steps
-        if episode % 50 == 0 and episode != 0:
-            print(
-                f"Ep {episode:3d} | Avg Returns: {np.mean(episode_rewards[-50:]):6.2f} | ε: {epsilon:.3f}"
+        epsilon = 0 if ep > (NUM_EPISODE - 4000) else max(EPSILON_MIN, epsilon * EPSILON_DECAY)
+        beta = max(0.001, beta * 0.995)
+        alpha = max(0.001, INITIAL_ALPHA / (1 + 0.0005 * ep))
+
+        if ep % 10 == 0 and ep != 0:
+            avg_returns = np.mean(returns)
+            _, mean_q = get_q_metrics(q_table)
+            logger.log(
+                step=ep,
+                episode_return=avg_returns,
+                average_td=np.mean(td_error_rate),
+                mean_q=mean_q,
             )
-        # print(
-        #         f"Ep {episode:3d} | Avg Returns: {np.mean(episode_rewards[-1:]):6.2f} | ε: {epsilon:.3f}"
-        #     )
+
+            print(
+                f"Ep {ep:3d} | Avg Returns: {avg_returns:6.2f} | Mean Q: {mean_q:3f} | ε: {epsilon:.3f}"
+            )
+
+    metrics_df = logger.as_dataframe()
+    plot_learning_curves(
+        metrics_df,
+        metrics=("episode_return", "average_td", "mean_q"),
+        save_path=logger.run_dir / f"diagnostics.png",
+    )
 
 
 if __name__ == "__main__":
