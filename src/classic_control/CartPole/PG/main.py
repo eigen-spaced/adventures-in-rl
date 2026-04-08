@@ -1,18 +1,18 @@
-import gymnasium as gym
 from gymnasium.spaces.utils import flatdim
-import numpy as np
 import torch
 import torch.nn as nn
 from torch.distributions import Categorical
 
-from src.rl_helpers import (ExperimentLogger,
-                            plot_learning_curves,
-                            plot_advantage_distribution)
+from src.rl_helpers import (
+    ExperimentLogger,
+    plot_learning_curves,
+    make_env,
+    plot_advantage_distribution,
+)
 
-np.random.seed(42)
-
-env = gym.make("CartPole-v1", render_mode="human")
+env = make_env("CartPole-v1", seed=42)
 state = env.reset()
+
 
 class MLP(nn.Module):
     def __init__(self, input_size, h_size, output_size):
@@ -31,12 +31,15 @@ class MLP(nn.Module):
 
         return logits
 
+
 in_size = flatdim(env.observation_space)
 out_size = flatdim(env.action_space)
+
 neural_net = MLP(in_size, 64, out_size)
 # modifying learning rate beause fuck chatgpt
 # 1e-2 to 1e-3
 optimizer = torch.optim.Adam(neural_net.parameters(), lr=1e-3)
+
 
 # Our policy!
 def choose_action(state):
@@ -54,7 +57,7 @@ def run_episode(state):
     done = False
 
     ep_log_probs = []
-    ep_rewards   = []
+    ep_rewards = []
     ep_entropies = []
 
     while not done:
@@ -69,6 +72,7 @@ def run_episode(state):
         state = next_state
 
     return ep_log_probs, ep_rewards, ep_entropies
+
 
 def compute_returns(batch_rewards):
     GAMMA = 0.995
@@ -87,7 +91,7 @@ def compute_returns(batch_rewards):
     return batch_returns
 
 
-# Raw REIbatch_returns
+# Raw REINFORCE
 # def compute_reinforce_loss(batch_log_probs, batch_returns):
 #     loss = 0
 #
@@ -97,14 +101,12 @@ def compute_returns(batch_rewards):
 #
 #     return loss
 
+
 # Principled loss
 def compute_reinforce_loss(batch_log_probs, batch_returns):
-
     log_probs = torch.cat([torch.stack(ep) for ep in batch_log_probs])
 
-    returns = torch.tensor(
-            [g for ep in batch_returns for g in ep],
-            dtype=torch.float32)
+    returns = torch.tensor([g for ep in batch_returns for g in ep], dtype=torch.float32)
 
     advantages = returns - returns.mean()
     advantages = advantages / (returns.std() + 1e-8)
@@ -114,14 +116,14 @@ def compute_reinforce_loss(batch_log_probs, batch_returns):
     return policy_loss, advantages
 
 
-NUM_EPISODE = 200 # We'll use number of update steps instead of episodes
-RUN_FOLDER = "principled_loss_reinforce_expl"
+NUM_EPISODE = 500
+RUN_FOLDER = "REINFORCE_principled_loss"
 logger = ExperimentLogger(root_dir="runs", run_name=RUN_FOLDER)
 BATCH_SIZE = 30
 
 advantage_buffer = []
 
-for ep in range(NUM_EPISODE):
+for ep in range(NUM_EPISODE + 1):
     batch_rewards = []
     batch_log_probs = []
     batch_entropies = []
@@ -144,7 +146,7 @@ for ep in range(NUM_EPISODE):
 
     optimizer.zero_grad()
     loss, advantages = compute_reinforce_loss(batch_log_probs, batch_returns)
-    loss.backward()   # pyright: ignore[reportAttributeAccessIssue]
+    loss.backward()
     optimizer.step()  # pyright: ignore[reportAttributeAccessIssue]
 
     # total_reward = sum(ep_rewards)
@@ -152,30 +154,33 @@ for ep in range(NUM_EPISODE):
 
     # Aggregate Batch Metrics
     avg_batch_reward = sum(batch_total_returns) / BATCH_SIZE
-    avg_batch_entropy = torch.cat([torch.stack(ep) for ep in batch_entropies]).mean().item()
-
-    logger.log(
-        step=ep, 
-        episode_return=avg_batch_reward, 
-        loss=loss.item(), 
-        entropy=avg_batch_entropy
+    avg_batch_entropy = (
+        torch.cat([torch.stack(ep) for ep in batch_entropies]).mean().item()
     )
 
-    # if ep % 10 == 0:
-    #     print(f"Ep {ep} | Reward: {total_reward} | Entropy: {avg_entropy:.4f}")
+    logger.log(
+        step=ep,
+        episode_return=avg_batch_reward,
+        loss=loss.item(),
+        entropy=avg_batch_entropy,
+    )
 
     if ep % 10 == 0:
-        print(f"Ep {ep} | Reward: {avg_batch_reward:.3f} | Entropy: {avg_batch_entropy:.4f}")
+        print(
+            f"Ep {ep} | Reward: {avg_batch_reward:.3f} | Entropy: {avg_batch_entropy:.4f}"
+        )
 
     # Store advantages for the Histogram
     advantage_buffer.extend(advantages.detach().cpu().numpy().flatten())
 
 
 metrics_df = logger.as_dataframe()
+
+diag_plot_path = logger.run_dir / "diagnostics.png"
+adv_plot_path = logger.run_dir / "advantage_histogram.png"
+
 plot_learning_curves(
-    metrics_df, 
-    metrics=("episode_return", "entropy"), 
-    save_path=f"runs/{RUN_FOLDER}/diagnostics.png"
+    metrics_df, metrics=("episode_return", "entropy"), save_path=diag_plot_path
 )
 
-plot_advantage_distribution(advantage_buffer, save_path=f"runs/{RUN_FOLDER}/advantage_historgram.png")
+plot_advantage_distribution(advantage_buffer, save_path=adv_plot_path)

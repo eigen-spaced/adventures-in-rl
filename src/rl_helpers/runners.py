@@ -47,14 +47,14 @@ class RolloutRunner:
             transition = Transition(
                 obs=self.obs,
                 action=action,
-                reward=reward,
+                reward=float(reward),
                 done=done,
                 value=value,
                 log_prob=log_prob,
             )
             self.buffer.add(transition)
 
-            self.episode_return += reward
+            self.episode_return += float(reward)
             self.global_step += 1
             self.obs = next_obs
 
@@ -96,7 +96,12 @@ class RolloutRunner:
 
         averaged = {key: sum(vals) / len(vals) for key, vals in aggregated.items()}
         if self.logger is not None and averaged:
-            self.logger.log(step=self.global_step, **averaged)
+            # self.logger.log(step=self.global_step, **averaged)
+
+            # Instead of: self.logger.log(step=self.global_step, **averaged)
+            # Use a prefix to keep CSV/JSON columns organized:
+            prefixed_metrics = {f"train/{k}": v for k, v in averaged.items()}
+            self.logger.log(step=self.global_step, **prefixed_metrics)
 
         self.buffer.reset()
         return averaged
